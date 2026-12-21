@@ -13,4 +13,24 @@ public record Lesson(
         @JsonProperty("start_time") String startTime,
         @JsonProperty("end_time") String endTime
 ) {
+    public String format() {
+        String result = startTime + "-" + endTime + " " + subjectType + ". " + name;
+        boolean hasRoom = room != null && !room.isBlank();
+        boolean hasTeacher = teacher != null && !teacher.isBlank();
+
+        if (hasRoom || hasTeacher) {
+            result = result + " (";
+            if (hasRoom) {
+                result = result + "ауд. " + room;
+            }
+            if (hasRoom && hasTeacher) {
+                result = result + ", ";
+            }
+            if (hasTeacher) {
+                result = result + teacher;
+            }
+            result = result + ")";
+        }
+        return result;
+    }
 }
