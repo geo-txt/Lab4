@@ -10,22 +10,27 @@ import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.meta.generics.TelegramClient;
+
 import java.time.DayOfWeek;
-import java.util.List;
-import java.util.stream.Collectors;
+import java.time.format.DateTimeFormatter;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
+import java.util.stream.Collectors;
 import java.time.temporal.ChronoUnit;
 import java.time.format.TextStyle;
 import java.util.Locale;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 
 @Component
 public class ScheduleBot implements SpringLongPollingBot, LongPollingSingleThreadUpdateConsumer {
-    private String token;
-    private TelegramClient telegramClient;
-    private EtuApiClient apiClient;
+    private final String token;
+    private final TelegramClient telegramClient;
+    private final EtuApiClient apiClient;
 
     private static final LocalDate WEEK_ONE_MONDAY = LocalDate.of(2026, 8, 31);
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("H:mm");
 
     private String weekOf(LocalDate date) {
         long weeks = ChronoUnit.WEEKS.between(WEEK_ONE_MONDAY, date);
@@ -71,6 +76,38 @@ public class ScheduleBot implements SpringLongPollingBot, LongPollingSingleThrea
         return result.toString().strip();
     }
 
+    private String dayCommand(String[] parts) {
+        if (parts.length != 3) {
+            return "Формат: monday 1 1111 (день, неделя, группа)";
+        }
+        DayOfWeek day = DayOfWeek.valueOf(parts[0].toUpperCase());
+        String week = parts[1];
+        if (!week.equals("1") && !week.equals("2")) {
+            return "Неделя должна быть 1 или 2";
+        }
+        return formatDay(apiClient.getSchedule(parts[2]), day, week);
+    }
+
+    private String nearLessonCommand(String[] parts) {
+        if (parts.length != 2) {
+            return "Формат: near_lesson 5353";
+        }
+        GroupSchedule schedule = apiClient.getSchedule(parts[1]);
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Europe/Moscow"));
+
+        for (int i = 0; i < 14; i++) {
+            LocalDate date = now.toLocalDate().plusDays(i);
+            for (Lesson lesson : schedule.lessonsOn(date.getDayOfWeek(), weekOf(date))) {
+                boolean notOver = i > 0
+                        || LocalTime.parse(lesson.endTime(), TIME).isAfter(now.toLocalTime());
+                if (notOver) {
+                    return date.getDayOfMonth() + "." + date.getMonthValue() + "\n" + lesson.format();
+                }
+            }
+        }
+        return "Ближайших занятий не найдено";
+    }
+
     private String handle(String text) {
         String[] parts = text.trim().split("\\s+");
         String command = parts[0].toLowerCase();
@@ -82,20 +119,9 @@ public class ScheduleBot implements SpringLongPollingBot, LongPollingSingleThrea
                     -> dayCommand(parts);
             case "tomorrow" -> tomorrowCommand(parts);
             case "all" -> allCommand(parts);
-            default -> "Неизвестная команда. Примеры: monday 1 5353; all 5404; tomorrow 4785";
+            case "near_lesson" -> nearLessonCommand(parts);
+            default -> "Неизвестная команда. Примеры: monday 1 5353; all 5404; tomorrow 4785; near_lesson 5353";
         };
-    }
-
-    private String dayCommand(String[] parts) {
-        if (parts.length != 3) {
-            return "Формат: monday 1 1111 (день, неделя, группа)";
-        }
-        DayOfWeek day = DayOfWeek.valueOf(parts[0].toUpperCase());
-        String week = parts[1];
-        if (!week.equals("1") && !week.equals("2")) {
-            return "Неделя должна быть 1 или 2";
-        }
-        return formatDay(apiClient.getSchedule(parts[2]), day, week);
     }
 
     private void sendPart(long chatId, String text) {
