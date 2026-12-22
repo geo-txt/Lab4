@@ -45,33 +45,42 @@ public class ScheduleBot implements SpringLongPollingBot, LongPollingSingleThrea
         return lessons.stream().map(Lesson::format).collect(Collectors.joining("\n"));
     }
 
+    private boolean isValidWeek(String week) {
+        return week.equals("1") || week.equals("2");
+    }
+
     private String tomorrowCommand(String[] parts) {
         if (parts.length != 2) {
             return "Формат: tomorrow 1111";
         }
         LocalDate date = LocalDate.now(ZoneId.of("Europe/Moscow")).plusDays(1);
+        if (date.getDayOfWeek() == DayOfWeek.SUNDAY) {
+            date = date.plusDays(1);
+        }
         GroupSchedule schedule = apiClient.getSchedule(parts[1]);
         return formatDay(schedule, date.getDayOfWeek(), weekOf(date));
     }
 
     private String allCommand(String[] parts) {
-        if (parts.length != 2) {
-            return "Формат: all 1111";
+        if (parts.length != 3) {
+            return "Формат: all 1 5353 (неделя, группа)";
         }
-        GroupSchedule schedule = apiClient.getSchedule(parts[1]);
+        String week = parts[1];
+        if (!isValidWeek(week)) {
+            return "Неделя должна быть 1 или 2";
+        }
+        GroupSchedule schedule = apiClient.getSchedule(parts[2]);
         StringBuilder result = new StringBuilder();
-        for (String week : List.of("1", "2")) {
-            result.append("Неделя ").append(week).append("\n");
-            for (DayOfWeek day : DayOfWeek.values()) {
-                if (!schedule.lessonsOn(day, week).isEmpty()) {
-                    result.append("\n")
-                            .append(day.getDisplayName(TextStyle.FULL, Locale.of("ru")))
-                            .append("\n")
-                            .append(formatDay(schedule, day, week))
-                            .append("\n");
-                }
+        for (DayOfWeek day : DayOfWeek.values()) {
+            if (!schedule.lessonsOn(day, week).isEmpty()) {
+                result.append(day.getDisplayName(TextStyle.FULL, Locale.of("ru")))
+                        .append("\n")
+                        .append(formatDay(schedule, day, week))
+                        .append("\n\n");
             }
-            result.append("\n");
+        }
+        if (result.isEmpty()) {
+            return "Занятий нет";
         }
         return result.toString().strip();
     }
@@ -82,7 +91,7 @@ public class ScheduleBot implements SpringLongPollingBot, LongPollingSingleThrea
         }
         DayOfWeek day = DayOfWeek.valueOf(parts[0].toUpperCase());
         String week = parts[1];
-        if (!week.equals("1") && !week.equals("2")) {
+        if (!isValidWeek(week)) {
             return "Неделя должна быть 1 или 2";
         }
         return formatDay(apiClient.getSchedule(parts[2]), day, week);
@@ -120,27 +129,17 @@ public class ScheduleBot implements SpringLongPollingBot, LongPollingSingleThrea
             case "tomorrow" -> tomorrowCommand(parts);
             case "all" -> allCommand(parts);
             case "near_lesson" -> nearLessonCommand(parts);
-            default -> "Неизвестная команда. Примеры: monday 1 5353; all 5404; tomorrow 4785; near_lesson 5353";
+            default -> "Неизвестная команда. Примеры: monday 1 5353; all 2 5404; tomorrow 4785; near_lesson 5353";
         };
     }
 
-    private void sendPart(long chatId, String text) {
+    private void send(long chatId, String text) {
         SendMessage message = SendMessage.builder().chatId(chatId).text(text).build();
         try {
             telegramClient.execute(message);
         } catch (TelegramApiException e) {
             e.printStackTrace();
         }
-    }
-
-    private void send(long chatId, String text) {
-        while (text.length() > 4096) {
-            int cut = text.lastIndexOf('\n', 4096);
-            if (cut <= 0) cut = 4096;
-            sendPart(chatId, text.substring(0, cut));
-            text = text.substring(cut).stripLeading();
-        }
-        sendPart(chatId, text);
     }
 
     public ScheduleBot(@Value("${telegram.bot.token}") String token, EtuApiClient apiClient) {
